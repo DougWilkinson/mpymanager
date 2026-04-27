@@ -1,0 +1,11 @@
+# Create a directory called mmdata which will be mounted by Docker at runtime
+# Copy this template to the mmdata directory and edit with your settings
+# Docker command:
+# docker build .
+# docker run -d --name="mpymanager" -e CONSOLE_PASSWORD='<password>' -v /home/doug/mmdata:/mmdata -p 8082:8082 mpymanager
+
+# MQTT server list with credentials
+mqtt_servers = {
+	"mqtt_server_no_ssl": {"mqtt_server": "127.0.0.1", "port": 1883, "ssl": False, "username": "username", "password": "password"},
+	"mqtt_server_with_ssl": {"mqtt_server": "127.0.0.1", "port": 8883, "ssl": True, "username": "username", "password": "password"},}
+
