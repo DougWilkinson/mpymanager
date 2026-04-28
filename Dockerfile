@@ -12,6 +12,9 @@ RUN apt-get update && apt-get install -y \
 # Clone the MicroPython repository to get mpy-cross
 WORKDIR /micropython
 RUN git clone --depth 1 https://github.com/micropython/micropython.git .
+RUN git fetch --tags
+RUN git checkout tags/v1.25.0 -b v1.25.0-branch
+RUN git submodule update --init
 
 # Build mpy-cross (ensure it's for the host architecture)
 WORKDIR /micropython/mpy-cross
@@ -45,6 +48,7 @@ ENV PATH="/app:${PATH}"
 
 WORKDIR /netrepl
 # Run the command to start the application (if needed)
+# -u run in unbuffered output mode
 CMD ["python", "-u", "console.py"]
 
 

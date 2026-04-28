@@ -231,10 +231,8 @@ def update_device(hostname, ip_address, password, log_area, progress_bar=None, s
 			status_button and status_button.set_text(f"skipped: {local_file_name}")
 			continue
 		
-		print(f"update_device: local sha256: {sha256} - remote sha256: {resp.text}")
-		logprint(f"{local_file_name}: would have been updated" )
-		status_button and status_button.set_text(f"fake-copy: {local_file_name}")
-		continue
+		print(f"update_device: {local_file_name}:\nlocal : {sha256}\nremote: {resp.text}")
+		status_button and status_button.set_text(f"copying: {local_file_name}")
 
 		resp = session.post( upload_url.format( local_file_name ), 
 				data=data,
@@ -255,7 +253,6 @@ def update_device(hostname, ip_address, password, log_area, progress_bar=None, s
 			all_success = False
 
 	progress_bar and progress_bar.set_value( 1.0 )
-	return True
 
 	if not all_success:
 		logprint("Update failed for some files, stopping")
