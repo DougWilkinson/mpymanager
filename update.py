@@ -54,7 +54,9 @@ def make_mpy(source_path):
 
 	stem = source_path.stem
 	output_path = "/mmdata/build/{}.mpy".format(stem)
-	rc = subprocess.run("mpy-cross {} -o {}".format(source_path, output_path), shell=True, capture_output=True)
+
+	# changed to cd <path> to make the .mpy file embed just the filename when compiled
+	rc = subprocess.run(f" cd {source_path.parent} ; mpy-cross {source_path} -o {output_path}", shell=True, capture_output=True)
 	if rc.returncode > 0:
 		logprint("Error ({}) generating {}".format(rc.returncode, output_path))
 		logprint(rc.stderr.decode("utf-8"))
@@ -70,7 +72,7 @@ def find_imports(filename) -> dict:
 		current_filename = stack.pop()
 
 		# Not sure I need the "" prefix
-		for prefix in ["/mmdata/devices/", "core/", "modules/"]:
+		for prefix in ["/mmdata/devices/", "/mmdata/mpymanager/core/", "/mmdata/mpymanager/modules/"]:
 
 			# should be from current directory (not mmdata)
 			full_path = pathlib.Path(prefix + current_filename) 
@@ -265,6 +267,12 @@ def update_device(hostname, ip_address, password, log_area, progress_bar=None, s
 
 	# Cleanup_files code added			
 	logprint("update: completed: cleaning up any .py files")
+
+	if "main.py" in imported_files:
+		imported_files.pop("main.py")
+
+	if "boot.py" in imported_files:
+		imported_files.pop("boot.py")
 
 	url_cleanup = f"http://{hostname}/cleanup_files"
 	response = session.post(url_cleanup, json={"imported_files": list(imported_files.keys() ) }, headers={"Content-Type": "application/json"})

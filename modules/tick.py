@@ -3,14 +3,16 @@
 # start/stop to correct time
 
 from versions import versions
-versions[__name__] = 10
+versions[__name__] = 12
 # 10: support for webconfig (no ha_setup) - also removed pause functionality
+# 11: added exception_handler to tick_handler
+# 12: fixed await during exception
 
 from device import Device
 from machine import Pin
 from time import ticks_us, sleep, time, ticks_diff
 from logger import error, info
-from system import start
+from system import start, exception_handler
 import asyncio
 
 class Tick:
@@ -18,6 +20,8 @@ class Tick:
 
 		self.ticks = []
 		self.last_tick = 0
+
+		# ThreadSafeFlags reset after any await happens
 		self.ticked = asyncio.ThreadSafeFlag()
 
 		self.clock_running = asyncio.Event()
@@ -37,6 +41,7 @@ class Tick:
 
 # publishes tick time average and maintains list of ticks
 # Sets clock_running Event based on timeout waiting for ticks
+	@exception_handler
 	async def tick_handler(self):
 		info("tick_handler: running")
 		while True:
@@ -63,7 +68,7 @@ class Tick:
 				self.clock_stopped.set()
 				self.clock_state.set_state("OFF")
 				# wait until we see another tick before resuming sampling
-				await asyncio.wait_for(self.ticked.wait())
+				await self.ticked.wait()
 
 	# Adds tick diffs to list only
 	def tick_cb(self, irq):

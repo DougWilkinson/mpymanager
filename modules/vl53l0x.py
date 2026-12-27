@@ -1,12 +1,14 @@
 # vl53l0x.py
 
 from versions import versions
-versions[__name__] = 14
+versions[__name__] = 16
 # 10: conforms to new standard
 # 11: timeout does not use asyncio sleep
 # 12: added poll_ms and poll_count, added in_range() check
 # 13: added debug messages
 # 14: added named debug messages
+# 15: fixed issue with set_measurement_timing_budget() called before self.enables defined
+# 16: added return value to track seconds dispenser was on to track use (not just count)
 
 from logger import info, debug
 from device import Device
@@ -134,14 +136,12 @@ class VL53L0X:
 		self._started = False
 		self.measurement_timing_budget_us = 0
 
-		debug(f"init: {self.name}: set measurement_timing_budget_us")
-		self.set_measurement_timing_budget(self.measurement_timing_budget_us)
-
 		self.enables = {"tcc": 0,
 						"dss": 0,
 						"msrc": 0,
 						"pre_range": 0,
 						"final_range": 0}
+
 		self.timeouts = {"pre_range_vcsel_period_pclks": 0,
 						 "msrc_dss_tcc_mclks": 0,
 						 "msrc_dss_tcc_us": 0,
@@ -152,6 +152,9 @@ class VL53L0X:
 						 "final_range_us": 0
 						 }
 		self.vcsel_period_type = ["VcselPeriodPreRange", "VcselPeriodFinalRange"]
+
+		debug(f"init: {self.name}: set measurement_timing_budget_us")
+		self.set_measurement_timing_budget(self.measurement_timing_budget_us)
 
 		debug(f"init: {self.name}: set Vcsel pulse periods")
 		self.set_Vcsel_pulse_period(self.vcsel_period_type[0], 18)
@@ -195,8 +198,10 @@ class VL53L0X:
 
 		start_ticks = time.ticks_ms()
 		range_count = 0
+		elapsed_ms = 0
 
 		while range_count < count:
+
 			dist = self.read()
 			
 			if in_range:
@@ -211,9 +216,11 @@ class VL53L0X:
 				else:
 					range_count += 1
 
-			if timeout_ms and time.ticks_ms() - start_ticks > timeout_ms:
-				debug(f"wait_for: {self.name}: timed out, dist = {dist}")
-				return
+			elapsed_ms = time.ticks_ms() - start_ticks
+
+			if timeout_ms and elapsed_ms > timeout_ms:
+				#debug(f"wait_for: {self.name}: timed out, dist = {dist}")
+				return timeout_ms
 
 			if timeout_ms:
 				time.sleep(self.poll_seconds)
@@ -223,8 +230,8 @@ class VL53L0X:
 			# if not range_count:
 			# 	time.sleep_us(5000)
 
-		info(f"wait_for: {self.name}: range count reached, dist = {dist}")
-
+		#info(f"wait_for: {self.name}: count={range_count}, dist={dist}, elapsed_ms={elapsed_ms}")
+		return elapsed_ms
 
 	def _registers(self, register, values=None, struct_type='B'):
 		if values is None:

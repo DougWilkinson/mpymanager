@@ -28,6 +28,9 @@ class HX711():
 		self.offset = offset
 		self.samples = samples
 
+		# last invalid value
+		self.invalid_value = 0
+
 		# used to track first set of reads
 		self.raw_read_count = 0
 		
@@ -66,6 +69,7 @@ class HX711():
 
 		if self.raw_read_count < len(self.values):
 			debug(f"hx711: init: self.values: {self.values}")
+			debug(f"last invalid value: {self.invalid_value}")
 			return 0
 
 		#debug(f"hx711: self.values: {self.values}")
@@ -118,6 +122,8 @@ class HX711():
 				self.raw_read_count += 1
 				self.values.append(raw)
 				self.values.pop(0)
+			else:
+				self.invalid_value = raw
 
 			last_raw = raw
 			await asyncio.sleep_ms(self.rate_ms)

@@ -1,7 +1,7 @@
 # settings.py
 
 from versions import versions
-versions[__name__] = 13
+versions[__name__] = 15
 
 # 2: added microdot and web server/ap mode
 # 3: split off profiles, logger and localtime
@@ -10,6 +10,7 @@ versions[__name__] = 13
 # 12: added exception_handler
 # 13: fixed info in exception_handler
 # 14: added support to start coros with criticality level for status
+# 15: added updated wraps decorator to preserve function name for coros
 
 from os import uname
 import asyncio
@@ -49,10 +50,37 @@ coro_criticality_index = {"online":0,
 						  "critical":3, 
 						  "coro_name": "status_name_if_failed" }
 
+# _coro_names = {}
+
+# def wraps(wrapped):
+# 	def wrapper(f):
+# 		debug(f"wraps: f: {f.__name__} ({id(f)}), wrapped: {wrapped.__name__} ({id(wrapped)})" )
+# 		_coro_names[id(f)] = _coro_names.get(id(wrapped), wrapped.__name__)
+# 		return f
+# 	return wrapper
+
+# def get_coro_name(coro):
+# 	return _coro_names.get(id(coro), coro.__name__)
+
+# _coro_names = {}
+
+# def wraps(wrapped):
+# 	def decorator(f):
+# 		base_wrapped = getattr(wrapped, "__func__", wrapped)
+# 		_coro_names[id(f)] = _coro_names.get(id(base_wrapped), base_wrapped.__name__)
+# 		return f
+# 	return decorator
+
+# def get_coro_name(coro):
+# 	# Unwrap bound method if coro is self.some_method
+# 	func = getattr(coro, "__func__", coro)
+# 	return _coro_names.get(id(func), func.__name__)
+
 # Notify and start coroutine
 def start(coro, level="online"):
-	info(f"starting: {coro.__name__} with status impact level: {level}" )
-	coro_criticality_index[coro.__name__] = level
+	# info(f"starting: {coro.__name__} with status impact level: {level}" )
+	# name = get_coro_name(coro)
+	# coro_criticality_index[name] = level
 	asyncio.create_task(coro() )
 
 def start_warning(coro):
@@ -64,25 +92,24 @@ def	start_degraded(coro):
 def	start_critical(coro):
 	start(coro, "critical")
 
-# functools.wraps equivalent
-def wraps(wrapped, assigned=('__module__', '__name__', '__doc__')):
-	def wrapper(f):
-		for attr in assigned:
-			try:
-				setattr(f, attr, getattr(wrapped, attr))
-			except AttributeError:
-				pass
-		return f
-	return wrapper
-
+# # functools.wraps equivalent
+# def wraps(wrapped, assigned=('__module__', '__name__', '__doc__')):
+# 	def wrapper(f):
+# 		for attr in assigned:
+# 			try:
+# 				setattr(f, attr, getattr(wrapped, attr))
+# 			except AttributeError:
+# 				pass
+# 		return f
+# 	return wrapper
 
 def exception_handler(func):
-	@wraps(func)
+	# @wraps(func)
 	async def wrapped(*args, **kwargs):
 		last_error_secs = time()
 		exception_limit = 2
 		while exception_limit:
-			info(f"exception: starting: {func.__name__}")
+			info(f"starting: {func.__name__}")
 			try:
 				await func( *args, **kwargs )
 			except KeyboardInterrupt:

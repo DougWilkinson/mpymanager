@@ -1,13 +1,15 @@
 # binary.py
 
 from versions import versions
-versions[__name__] = 13
+versions[__name__] = 14
 # 200: revised to work with ledlight/ledmotion
 # 5: updated to new format (no ha_setup)
 # 10: added checker "start" and "completed" coros to use with steppermotor/cover class
 # 11: added pullup support for pin definition
 # 12: added event for pressed button
 # 13: reduced wait time to 100ms
+# 14: added debounce option
+# 15: set loop delay to 10ms for faster polling
 
 from machine import Pin
 from system import start
@@ -16,13 +18,16 @@ import asyncio
 from device import Device
 
 class Binary:
-	def __init__(self, name, pin, invert=False, pullup=0) -> None:
+	def __init__(self, name, pin, invert=False, pullup=0, debounce_ms=100) -> None:
 		self.name = name
 		self.pin = Pin(pin, Pin.IN, pullup )
 		self.invert = invert
+		self.debounce_ms = debounce_ms
 		state = "ON" if self.read_pin() else "OFF"
 		self.state = Device(name, state, dtype="binary_sensor")
-		self.pressed = asyncio.Event()
+		self.on_event = asyncio.Event()
+		self.pressed = self.on_event
+		self.off_event = asyncio.Event()
 		start(self.binary_handler )
 
 	def read_pin(self):
@@ -35,14 +40,18 @@ class Binary:
 			if self.state.state == "OFF" and self.read_pin():
 				debug("{}: on".format(self.state.name) )
 				self.state.set_state("ON")
-				self.pressed.set()
+				self.on_event.set()
+				self.off_event.clear()
+				await asyncio.sleep_ms(self.debounce_ms)
 			
 			if self.state.state == "ON" and not self.read_pin():
 				debug("{}: off".format(self.state.name) )
 				self.state.set_state("OFF")
-				self.pressed.clear()
+				self.off_event.set()
+				self.on_event.clear()
+				await asyncio.sleep_ms(self.debounce_ms)
 			
-			await asyncio.sleep_ms(100)
+			await asyncio.sleep_ms(10)
 
 	# start values to setup for checking
 	def start(self):

@@ -3,13 +3,14 @@
 from json import loads, dumps
 
 from versions import versions
-versions[__name__] = 12
+versions[__name__] = 13
 # 4: always put value in q in set_state
 # 5: added save_state ,cleaned up u prefixes, load and save for states
 # 6: added save_now() to force save
 # 10: breaking changes any module needs to be updated
 # 11: added debug and error messages
 # 12: added backward compatibility for loading "state" vs device name as key
+# 13: add method to return a dictionary of device state and flags
 
 from msgqueue import MsgQueue
 from events import device_added
@@ -86,7 +87,7 @@ class Device:
 		debug("device: created: {} = {}".format(name, self.raw_state) )
 	
 	def set_state(self, state, topic="state"):
-		debug("set: {} = {}".format(self.name, state) )
+		#debug("set: {} = {}".format(self.name, state) )
 		self.q.put(topic, str(state) )
 
 		if self.raw_state != str(state):
@@ -95,6 +96,19 @@ class Device:
 			self.needs_publishing.set()
 			self.trigger_save.set()
 
+	def attributes(self):
+		return {
+		  "name": self.name,
+		  "state": self.state, 
+		  "units": self.units,
+		  "dtype": self.dtype,
+		  "needs_pub": self.needs_publishing.is_set(),
+		  "configured": self.configured,
+		  "subscribe": self.subscribe,
+		  "publish": self.publish,
+		  "set_lower": self.set_lower,
+		}
+	
 	# delay save to avoid overloading real time response for some devices
 	# or when values might change multiple times quickly
 	# if multiple triggers happen, save only happens at most every 30 seconds

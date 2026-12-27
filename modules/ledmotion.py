@@ -1,11 +1,12 @@
 # ledlight.py
 
 from versions import versions
-versions[__name__] = 11
+versions[__name__] = 12
 # 4: gradual on and off and motion trigger changed
 # 5: fixed off task and led on/off tracking
 # 10: support for webconfig (no hass_setup) fixed fade_on and fade_off
 # 11: added fast_on to change values as they are adjusted
+# 12: moved self.motion - define only if trigger is given
 
 import time
 from logger import info, debug, error
@@ -24,11 +25,11 @@ class LedMotion(Light):
 		self.fade_off()
 
 		self.off_delay = off_delay
-		self.motion = trigger.state
 		self.last_motion = 0
 		self.leds_on = asyncio.Event()
 
 		if trigger:
+			self.motion = trigger.state
 			start(self.trigger_handler)
 			start(self.delay_handler )
 

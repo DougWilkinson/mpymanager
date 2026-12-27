@@ -11,10 +11,11 @@
 # it must be "started" and checked for "completed"
 
 from versions import versions
-versions[__name__] = 12
+versions[__name__] = 13
 # 10: using webconfig (no hass_setup)
 # 11: fixed state values for saved vs setting
 # 12: added "opening" and "closing" states before final state
+# 13: added open and close switches to allow adjusting current position
 
 import asyncio
 from logger import info, error, debug
@@ -29,7 +30,13 @@ class Cover:
 		self.open_limit = open_limit
 		self.close_limit = close_limit
 		self.state = Device(name, "unknown", dtype="cover", save_state=True, needs_publishing=True )
+		
+		self.open_switch = Device("{}_open".format(name), dtype="switch" )
+		self.close_switch = Device("{}_close".format(name), dtype="switch" )
+		
 		start(self.move_handler )
+		start(self.open_handler )
+		start(self.close_handler )
 
 	async def move_handler(self):
 
@@ -77,3 +84,18 @@ class Cover:
 			self.state.set_state(new_save_state)
 			current_state = new_save_state
 			
+	async def open_handler(self):
+		async for _ , ev in self.open_switch.q:
+			if ev == "ON":
+				# move one step forward and turn switch back to off
+				self.mover.move_forward(self.checker, 1)
+				self.open_switch.set_state("OFF")
+				continue
+	
+	async def close_handler(self):
+		async for _ , ev in self.close_switch.q:
+			if ev == "ON":
+				# move one step backward and turn switch back to off
+				self.mover.move_backward(self.checker, 1)
+				self.close_switch.set_state("OFF")
+				continue

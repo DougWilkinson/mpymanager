@@ -5,7 +5,7 @@ FROM mpymgrbase:v1.0
 WORKDIR /mpymanager
 
 # and copy from current context (my repo root) to WORKDIR
-COPY . .
+COPY *.py .
 
 # Expose the port (if needed)
 EXPOSE 8082

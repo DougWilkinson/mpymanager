@@ -23,7 +23,7 @@ from msgqueue import MsgQueue
 # info 2-5: white
 # debug 6-7: cyan
 settings = {"colors": ["\u001b[31m", "\u001b[31m", "\u001b[0m", "\u001b[0m", "\u001b[0m", "\u001b[0m", "\u001b[36m", "\u001b[36m"],
-			"log_level": 7, "buffer_size": 100}
+			"log_level": 7, "buffer_size": 200}
 
 def strftime():
 	month, day, year, hour, minute, second, _, _ = offset_time()

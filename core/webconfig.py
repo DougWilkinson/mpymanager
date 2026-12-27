@@ -1,7 +1,7 @@
 # webconfig.py
 
 from versions import versions
-versions[__name__] = 17
+versions[__name__] = 19
 # 2: supported profiles and logger split
 # 12: changed logger to non-class
 # 13: log_level added to tail_console (future url support log level filtering)
@@ -9,6 +9,8 @@ versions[__name__] = 17
 # 15: added exception_history to tail_console
 # 16: added tail_console exception handling
 # 17: added check for line length in tail_console - truncate if too long
+# 18: added 404 support for registered_urls handling
+# 19: added devices values page in config
 
 import os
 import gc
@@ -19,10 +21,11 @@ from sse import with_sse
 from system import config, reboot
 from profiles import Profile, get_profiles, profile_field_display, espMAC, delete_profile
 import logger
-from events import config_changed
+from events import config_changed, registered_urls
 import machine
 import asyncio
 from io import StringIO
+from device import device_list
 
 import hashlib
 import binascii
@@ -117,6 +120,18 @@ label {{ display:block; margin-top: 10px; }}
 			return self._html_page("Login", self._login_form())
 
 
+		@self.errorhandler(404)
+		async def catch_all_handler(request):
+			# Check if the requested path exists in our dynamic routes map
+			handler = registered_urls.get(request.path)
+			
+			if handler:
+				# Call and return the coroutine response dynamically
+				return await handler(request)
+			
+			# Return 404 if no matching route is found in routes_map
+			return {'error': 'Route not found'}, 404
+
 		@self.route("/home")
 		async def home(request):
 			if not self._require_auth(request):
@@ -186,6 +201,7 @@ label {{ display:block; margin-top: 10px; }}
 				<a href="/profiles"><button>Profiles</button></a>
 				<a href="/update"><button>Update</button></a>
 				<a href="/versions"><button>Versions</button></a>
+				<a href="/devices"><button>Devices</button></a>
 				<a href="/reboot"><button>Reboot</button></a>
 			</div>
 			""".format(config.hostname, mac, info_html)
@@ -213,6 +229,40 @@ label {{ display:block; margin-top: 10px; }}
 			logger.info("Versions page served to {}".format(request.client_addr))
 			return self._html_page("Versions", body)
 
+		# similar to /versions, create a table for device information one row per device
+		# call the attributes method for each device in device_list to get a dict for each device
+
+		@self.route("/devices")
+		async def devices_page(request):
+			if not self._require_auth(request):
+				return microdot.Response.redirect("/")
+			
+			header = None
+			rows = ""
+			for name, device in device_list.items():
+				attributes = device.attributes()
+				
+				if not header:
+					
+					header = "".join(
+						"<th>{}</th>".format(k) for k in attributes.keys())
+					
+				row = "".join(
+					"<td>{}</td>".format(attributes.get(k, "")) for k in attributes.keys()
+				)
+
+				rows += "<tr>{}</tr>".format(row)
+
+			body = """
+			<h2>Devices</h2>
+			<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
+				{}
+				{}
+			</table>
+			""".format(header, rows)
+			
+			logger.info("Devices page served to {}".format(request.client_addr))
+			return self._html_page("Devices", body)
 
 		@self.route("/profiles")
 		async def profiles_page(request):

@@ -1,11 +1,14 @@
 # events.py
 
 from versions import versions
-versions[__name__] = 11
+versions[__name__] = 12
 # 10: refactored version with Device changes
 # 11: added status_changed event
+# 12: added registered_urls dictionary for extending route paths for modules
 
 import asyncio
+
+registered_urls = {}
 
 # events used across various modules
 
