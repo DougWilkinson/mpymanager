@@ -1,25 +1,23 @@
 # profiles.py
 
 from versions import versions
-versions[__name__] = 12
+
+versions[__name__] = 13
 # 1: split from settings file
 # 10: refactored
 # 11: changed load/save for profiles
 # 12: added config_valid flag
+# 13: cleaned up and moved mask() to self.mask and removed support for mysecrets.py
+
+import json
+from binascii import hexlify
+from os import listdir, remove, rename
 
 from device import Device
-import json
-from os import listdir, remove, rename, stat
-from machine import RTC, unique_id
-from binascii import hexlify
-
-from gc import mem_free
-from time import localtime, time, sleep
-
-from factory_defaults import factory_defaults
-import re
 from events import config_changed, config_valid
-from logger import info, error
+from factory_defaults import factory_defaults
+from logger import error, info
+from machine import RTC, unique_id
 
 espMAC = hexlify(unique_id()).decode()
 
@@ -39,17 +37,17 @@ factory_defaults['hostname'] = espMAC
 def get_profiles() -> list:
 	try:
 		return [ f.split(".")[2] for f in listdir() if f.startswith("sensor.profile.") ]
-	except:
+	except:  # noqa: E722
 		return ['Error reading']
 
 def delete_profile(profile_name) -> bool:
 
 	try:
-		remove("sensor.profile.{}".format(profile_name) )
-		info("delete_profile: deleted: {}".format(profile_name) )
+		remove(f"sensor.profile.{profile_name}" )
+		info(f"delete_profile: deleted: {profile_name}" )
 		return True
-	except Exception as e:
-		info("delete_profile: failed to delete: {}".format(profile_name) )
+	except Exception as e:  # noqa: BLE001
+		info(f"delete_profile: failed to delete: {profile_name}" )
 		error(e)
 		return False
 
@@ -64,36 +62,101 @@ def restore_profile(name) -> bool:
 	if name == "last_good":
 
 		try:
-			remove("sensor.profile.{}".format(espMAC))
-			rename("sensor.profile.last_good", "sensor.profile.{}".format(espMAC) )
+			remove(f"sensor.profile.{espMAC}")
+			rename("sensor.profile.last_good", f"sensor.profile.{espMAC}" )
 			info("restore_profile: restored from: last_good" )
 			return True
-		except:
+		except:  # noqa: E722
 			error("restore_profile: failed to restore from: last_good" )
 			return False
 	
 	try:
 		remove("sensor.profile.last_good")
-	except:
-		pass
+	except:  # noqa: E722
+		error("restore_profile: failed to remove last_good" )
 
 	try:
-		rename("sensor.profile.{}".format(espMAC), "sensor.profile.last_good" )
-		rename("sensor.profile.{}".format(name), "sensor.profile.{}".format(espMAC) )
-		info("restore_profile: restored from: {}".format(name) )
+		rename(f"sensor.profile.{espMAC}", "sensor.profile.last_good" )
+		rename(f"sensor.profile.{name}", f"sensor.profile.{espMAC}" )
+		info(f"restore_profile: restored from: {name}" )
 		return True
-	except Exception as e:
-		error("restore_profile: failed to restore from: {}".format(name) )
+	except Exception as e:  # noqa: BLE001
+		error(f"restore_profile: failed to restore from: {name}" )
 		return False
 	
 class Profile:
 
-	masked_values = ['mqtt_username', 'mqtt_password', 'wifi_secret', 'password']
+	masked_values = ['mqtt_username', 'mqtt_password', 'wifi_secret', 'password']  # noqa: RUF012
 
 	exceptions = ('saved', 'nonpersistent', 'persistent', 'modules')
 
+	def __init__(self, name):
+		
+		self.nonpersistent	= {"reboots": 0, "timesync_secs": -99999, "boot_mode": 0, "last_wifi_ssid": ""}
+		self.persistent		= {"profile": name}
+		self.modules = []
+
+		# merge from factory defaults
+		self.merge_persistent(factory_defaults)
+		result = "Profile using factory default settings"
+
+		# create a device to load/save profile with masking for secrets
+		self.saved = Device(f"profile.{name}", "{}", save_state=True, mask=self.mask)
+
+		# merge from saved flash file
+		if self.saved.raw_state and self.saved.raw_state != "{}":
+			info(f"profile: settings file found: {self.saved.name}")
+			self.merge_persistent( json.loads(self.saved.raw_state) )
+			result = f"Profile used from flash: {self.saved.name}"
+		
+
+		# merge from RTC (only if default)
+		if self.load_from_rtc(result):
+			result = "Profile used from RTC memory:"
+		
+		# # if no settings found, try looking for mysecrets
+		# if self.saved.state == "{}":
+			
+		# 	try:
+		# 		with open(espMAC) as f:
+		# 			t = f.readline()
+		# 			macfile_hostname = json.loads(t)['run']
+		# 			info(f"profiles: loaded hostname from macfile: {macfile_hostname}" )
+		# 	except:
+		# 		error("profiles: failed to load hostname from macfile, using espMAC")
+		# 		macfile_hostname = espMAC
+
+		# 	try:
+		# 		import mysecrets
+		# 		self.merge_persistent({"hostname": macfile_hostname, "password": mysecrets.webrepl_pass, "mqtt_server": mysecrets.mqtt_server,
+		# 			"mqtt_username": mysecrets.mqtt_user, "mqtt_password": mysecrets.mqtt_pass,
+		# 			"wifi_ssid": mysecrets.wifi_name, "wifi_secret": mysecrets.wifi_pass,
+		# 			"mqtt_ssl": False })
+		# 		info("settings loaded from mysecrets")
+		# 	except:
+		# 		error("no settings found, saving factory defaults to default profile")
+
+		# 	self.saved_from_profile = espMAC
+		# 	self.save()
+		
+		info(result)
+
+		# create attrs for both persistent and non-persistent keys and show both (serial only)
+		for k, v in self.nonpersistent.items():
+			print(f"rtc: {k}: {v}" )
+			setattr(self, k, v)
+
+		for k, v in self.persistent.items():
+			print(f"flash: {k}: {v}" )
+			setattr(self, k, v)
+			if "modules_" in k:
+				self.modules.append(k.split("_")[1] )
+
+		config_valid.set()
+		#asyncio.create_task(self.update())
+
 	# mask secrets
-	def mask(unmasked) -> str:
+	def mask(self, unmasked) -> str:
 		
 		#print(unmasked)
 		
@@ -106,69 +169,6 @@ class Profile:
 				masked_dict[k] = '***'
 		return json.dumps(masked_dict)
 
-	def __init__(self, name):
-		
-		self.nonpersistent	= {"reboots": 0, "timesync_secs": -99999, "boot_mode": 0, "last_wifi_ssid": ""}
-		self.persistent		= {"profile": name}
-		self.modules = []
-
-		# merge from factory defaults
-		self.merge_persistent(factory_defaults)
-		result = "Using factory default settings:"
-
-		# create a device to load/save profile with masking for secrets
-		self.saved = Device("profile." + name, "{}", save_state=True, mask=Profile.mask)
-
-		# merge from saved flash file
-		if self.saved.raw_state and self.saved.raw_state != "{}":
-			info("profile: merging from: {}".format(self.saved.name))
-			self.merge_persistent( json.loads(self.saved.raw_state) )
-			result = "Profile loaded from flash:"
-		
-
-		# merge from RTC (only if default)
-		result = self.load_from_rtc(result)
-		
-		# if no settings found, try looking for mysecrets
-		if self.saved.state == "{}":
-			
-			try:
-				with open(espMAC) as f:
-					t = f.readline()
-					macfile_hostname = json.loads(t)['run']
-					info("profiles: loaded hostname from macfile: {}".format(macfile_hostname) )
-			except:
-				error("profiles: failed to load hostname from macfile, using espMAC")
-				macfile_hostname = espMAC
-
-			try:
-				import mysecrets
-				self.merge_persistent({"hostname": macfile_hostname, "password": mysecrets.webrepl_pass, "mqtt_server": mysecrets.mqtt_server,
-					"mqtt_username": mysecrets.mqtt_user, "mqtt_password": mysecrets.mqtt_pass,
-					"wifi_ssid": mysecrets.wifi_name, "wifi_secret": mysecrets.wifi_pass,
-					"mqtt_ssl": False })
-				info("settings loaded from mysecrets")
-			except:
-				error("no settings found, saving factory defaults to default profile")
-
-			self.saved_from_profile = espMAC
-			self.save()
-		
-		#print(result)
-
-		# create attrs for both persistent and non-persistent keys and show both
-		for k, v in self.nonpersistent.items():
-			print("rtc: {}: {}".format(k, v) )
-			setattr(self, k, v)
-
-		for k, v in self.persistent.items():
-			print("flash: {}: {}".format(k, v) )
-			setattr(self, k, v)
-			if "modules_" in k:
-				self.modules.append((k.split("_")[1]) )
-
-		config_valid.set()
-		#asyncio.create_task(self.update())
 
 	# merge from dict to persistent settings
 	def merge_persistent(self, d):
@@ -183,11 +183,11 @@ class Profile:
 				d = json.loads(rtc_data)
 				self.persistent = d['persistent']
 				self.nonpersistent = d['nonpersistent']
-				result = "Settings loaded from RTC:"
-			except:
-				pass
+				return True
+			except:  # noqa: E722
+				error("profile: load_from_rtc: failed to load from RTC memory" )
 
-		return result
+		return False
 
 	def add_persistent(self, name, value):
 		self.persistent[name] = None
@@ -205,23 +205,23 @@ class Profile:
 			self.save_to_rtc()
 
 		if self.saved.save_now():
-			info("profile: save: profile: {}".format(self.profile) )
+			info(f"profile: save: profile: {self.profile}" )
 		else:
-			error("profile: save: failed: {}".format(self.profile) )
+			error(f"profile: save: failed: {self.profile}" )
 
 	# save current state with new name
 	def save_as(self, name):
 		if name == espMAC or name == "":
-			error("profile: save_as: invalid profile name: {}".format(name) )
+			error(f"profile: save_as: invalid profile name: {name}" )
 			return
 
 		try:
-			with open("sensor.profile.{}".format(name), "w") as f:
+			with open(f"sensor.profile.{name}", "w") as f:
 				f.write(self.saved.raw_state)
-				info("save_profile: saved: {}".format(name) )
+				info(f"save_profile: saved: {name}" )
 				return True
-		except Exception as e:
-			info("save_profile: failed to save: {}".format(name) )
+		except Exception as e:  # noqa: BLE001
+			info(f"save_profile: failed to save: {name}" )
 			return False
 	
 	def save_to_rtc(self):
@@ -265,7 +265,7 @@ class Profile:
 			return self.nonpersistent[name]
 
 		# Adding this stopped the autocomplete to show everything in dir()
-		raise ValueError("unknown: {}".format(name) )
+		raise ValueError(f"unknown: {name}" )
 
 	def __getattr__(self, name):
 
@@ -280,7 +280,7 @@ class Profile:
 			return
 
 		if name not in self.persistent and name not in self.nonpersistent:
-			raise ValueError("unknown: {}".format(name) )
+			raise ValueError(f"unknown: {name}" )
 		else:
 			self.set_value(name, value)
 

@@ -1,9 +1,10 @@
 # device.py
 
-from json import loads, dumps
+from json import dumps, loads
 
 from versions import versions
-versions[__name__] = 13
+
+versions[__name__] = 14
 # 4: always put value in q in set_state
 # 5: added save_state ,cleaned up u prefixes, load and save for states
 # 6: added save_now() to force save
@@ -11,11 +12,13 @@ versions[__name__] = 13
 # 11: added debug and error messages
 # 12: added backward compatibility for loading "state" vs device name as key
 # 13: add method to return a dictionary of device state and flags
+# 14: added attrs
 
-from msgqueue import MsgQueue
+import asyncio
+
 from events import device_added
 from logger import debug, error
-import asyncio
+from msgqueue import MsgQueue
 
 # used by hass to track device publishing and setup
 device_list = {}
@@ -54,7 +57,7 @@ class Device:
 			save_state=False, 
 			mask=lambda x: x ) -> None:
 		if name in device_list:
-			raise ValueError("device: name already exists: {}".format(name) )
+			raise ValueError(f"device: name already exists: {name}" )
 		device_list[name] = self
 		self.name = name
 		self.dtype = dtype
@@ -62,6 +65,7 @@ class Device:
 		self.raw_state = state
 		self.state = mask(state)
 		self.units = units
+		self.attrs = None
 		self.q = MsgQueue(1)
 		self.event = asyncio.Event()
 		self.set_lower = set_lower
@@ -84,7 +88,7 @@ class Device:
 
 		# When a device is created, trigger event to notifier
 		device_added.set()
-		debug("device: created: {} = {}".format(name, self.raw_state) )
+		debug(f"device: created: {name} = {self.raw_state}" )
 	
 	def set_state(self, state, topic="state"):
 		#debug("set: {} = {}".format(self.name, state) )
@@ -115,12 +119,12 @@ class Device:
 	async def delayed_save(self):
 		while True:
 			await self.trigger_save.wait()
-			debug("device: delayed_save triggered: {}".format(self.name) )
+			debug(f"device: delayed_save triggered: {self.name}" )
 			await asyncio.sleep(30)
 
 			# check again to see if forced save_now() was done while waiting
 			if not self.trigger_save.is_set():
-				debug("device: delayed_save cancelled: {}".format(self.name) )
+				debug(f"device: delayed_save cancelled: {self.name}" )
 				continue
 
 			save(self)
@@ -160,7 +164,7 @@ def load(name, key="run") -> str:
 				
 				raw = file.readline()
 		return ''
-	except:
+	except:  # noqa: E722
 		return ''
 
 def save(name, value="run"):
@@ -177,8 +181,8 @@ def save(name, value="run"):
 		with open(filename, "w") as file:
 			file.write(dumps({key: value}) )
 			file.write("\n")
-		debug("device: saved: filename: {}, key: {}, value: {}".format(filename, key, value) )
+		debug(f"device: saved: filename: {filename}, key: {key}, value: {value}" )
 		return True
-	except:
-		error("device: failed to save: filename: {}, key: {}, value: {}".format(filename, key, value) )
+	except:  # noqa: E722
+		error(f"device: failed to save: filename: {filename}, key: {key}, value: {value}" )
 		return False

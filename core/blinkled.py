@@ -1,15 +1,16 @@
 #blinkled.py
 
-from versions import versions
-versions[__name__] = 10
-# 10: works with refactored code
-
-from machine import Pin, reset
 import asyncio
-from time import sleep
 from os import uname
 from select import poll
 from sys import stdin
+from time import sleep
+
+from machine import Pin
+from versions import versions
+
+versions[__name__] = 10
+# 10: works with refactored code
 
 key_press = poll()
 key_press.register(stdin)
@@ -59,7 +60,7 @@ async def wifi_status(wlan):
 		await asyncio.sleep_ms(status)
 		on_led.write()
 		await asyncio.sleep_ms(status)
-		sleep(.05)
+		sleep(.05)  # noqa: ASYNC251
 		status = 3000 if wlan.isconnected() else 200
 
 		_, check_key = key_press.poll(0)[0]

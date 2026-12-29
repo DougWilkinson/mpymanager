@@ -1,6 +1,7 @@
 # webconfig.py
 
 from versions import versions
+
 versions[__name__] = 19
 # 2: supported profiles and logger split
 # 12: changed logger to non-class
@@ -12,23 +13,23 @@ versions[__name__] = 19
 # 18: added 404 support for registered_urls handling
 # 19: added devices values page in config
 
-import os
+import asyncio
+import binascii
 import gc
-import time
+import hashlib
+import os
 import sys
+import time
+from io import StringIO
+
+import logger
+import machine
 import microdot
+from device import device_list
+from events import config_changed, registered_urls
+from profiles import Profile, espMAC, get_profiles, profile_field_display
 from sse import with_sse
 from system import config, reboot
-from profiles import Profile, get_profiles, profile_field_display, espMAC, delete_profile
-import logger
-from events import config_changed, registered_urls
-import machine
-import asyncio
-from io import StringIO
-from device import device_list
-
-import hashlib
-import binascii
 
 microdot.Response.default_content_type = "text/html"
 
@@ -60,11 +61,9 @@ class CaptivePortalServer(microdot.Microdot):
 
 	def _sha256_bytes_of_file(self, path, chunk_size=4096):
 		"""Return SHA-256 digest (bytes) of a file, or None if file doesn't exist."""
-		try:
-			st = os.stat(path)
-		except:
-			return None
+		
 		h = hashlib.sha256()
+		
 		try:
 			with open(path, "rb") as f:
 				while True:
@@ -73,7 +72,7 @@ class CaptivePortalServer(microdot.Microdot):
 						break
 					h.update(chunk)
 			return h.digest()
-		except:
+		except:  # noqa: E722
 			return None
 
 	def _digest_to_hex(self, digest_bytes):
@@ -81,10 +80,10 @@ class CaptivePortalServer(microdot.Microdot):
 		return binascii.hexlify(digest_bytes).decode("ascii")
 
 	def _html_page(self, title, body):
-		return """<html>
+		return f"""<html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{}</title>
+<title>{title}</title>
 <style>
 body {{ font-family: Arial, sans-serif; margin: 20px; }}
 button, input[type=submit] {{ font-size: 1.1em; padding: 8px; margin-top: 10px; }}
@@ -95,9 +94,9 @@ label {{ display:block; margin-top: 10px; }}
 </style>
 </head>
 <body>
-{}
+{body}
 </body>
-</html>""".format(title, body)
+</html>"""
 
 	def _require_auth(self, request):
 		return request.cookies.get("session") in self.sessions
@@ -112,10 +111,10 @@ label {{ display:block; margin-top: 10px; }}
 					self.sessions.add(token)
 					resp = microdot.Response.redirect("/home")
 					resp.set_cookie("session", token)
-					logger.info("Successful login from {}".format(request.client_addr))
+					logger.info(f"Successful login from {request.client_addr}")
 					return resp
 				else:
-					logger.error("Failed login attempt from {}".format(request.client_addr))
+					logger.error(f"Failed login attempt from {request.client_addr}")
 					return self._html_page("Login", "<h2>Invalid password</h2>" + self._login_form())
 			return self._html_page("Login", self._login_form())
 
@@ -154,13 +153,13 @@ label {{ display:block; margin-top: 10px; }}
 				flash_used_kb = flash_used // 1024
 				flash_total_kb = flash_total // 1024
 				flash_used_pct = (flash_used * 100) // flash_total if flash_total else 0
-			except:
+			except:  # noqa: E722
 				flash_used_kb = flash_total_kb = flash_used_pct = 0
 
 			# CPU Frequency in MHz
 			try:
 				cpu_freq = machine.freq() // 1_000_000
-			except:
+			except:  # noqa: E722
 				cpu_freq = "N/A"
 
 			# MicroPython version - only second value
@@ -170,20 +169,15 @@ label {{ display:block; margin-top: 10px; }}
 
 			# Uptime
 			uptime_sec = time.ticks_ms() // 1000
-			uptime_str = "{}d {:02}:{:02}:{:02}".format(
-				uptime_sec // 86400,
-				(uptime_sec % 86400) // 3600,
-				(uptime_sec % 3600) // 60,
-				uptime_sec % 60
-			)
+			uptime_str = f"{uptime_sec // 86400}d {(uptime_sec % 86400) // 3600:02}:{(uptime_sec % 3600) // 60:02}:{uptime_sec % 60:02}"
 
 			# Build aligned info table
 			info_rows = [
 				("Hostname", config.hostname),
 				("MicroPython Version", mp_version),
-				("Memory Used/Total", "{} KB / {} KB ({}%)".format(mem_used_kb, mem_total_kb, mem_used_pct)),
-				("Flash Used/Total", "{} KB / {} KB ({}%)".format(flash_used_kb, flash_total_kb, flash_used_pct)),
-				("CPU Frequency", "{} MHz".format(cpu_freq)),
+				("Memory Used/Total", f"{mem_used_kb} KB / {mem_total_kb} KB ({mem_used_pct}%)"),
+				("Flash Used/Total", f"{flash_used_kb} KB / {flash_total_kb} KB ({flash_used_pct}%)"),
+				("CPU Frequency", f"{cpu_freq} MHz"),
 				("Uptime", uptime_str),
 				("Timezone", config.persistent.get("timezone", "UTC")),
 				("Reboots", config.reboots)
@@ -191,12 +185,12 @@ label {{ display:block; margin-top: 10px; }}
 
 			info_html = "<table style='border-collapse:collapse;'>"
 			for label, value in info_rows:
-				info_html += "<tr><td style='padding:4px; font-weight:bold;'>{}:</td><td style='padding:4px;'>{}</td></tr>".format(label, value)
+				info_html += f"<tr><td style='padding:4px; font-weight:bold;'>{label}:</td><td style='padding:4px;'>{value}</td></tr>"
 			info_html += "</table>"
 
-			body = """
-			<h2>{} - {}</h2>
-			{}
+			body = f"""
+			<h2>{config.hostname} - {mac}</h2>
+			{info_html}
 			<div style="margin-top:15px;">
 				<a href="/profiles"><button>Profiles</button></a>
 				<a href="/update"><button>Update</button></a>
@@ -204,10 +198,10 @@ label {{ display:block; margin-top: 10px; }}
 				<a href="/devices"><button>Devices</button></a>
 				<a href="/reboot"><button>Reboot</button></a>
 			</div>
-			""".format(config.hostname, mac, info_html)
+			"""
 
-			logger.info("Home page served to {}".format(request.client_addr))
-			return self._html_page("{} - {}".format(config.hostname, mac), body)
+			logger.info(f"Home page served to {request.client_addr}")
+			return self._html_page(f"{config.hostname} - {mac}", body)
 
 		@self.route("/versions")
 		async def versions_page(request):
@@ -215,18 +209,18 @@ label {{ display:block; margin-top: 10px; }}
 				return microdot.Response.redirect("/")
 			
 			rows = "".join(
-				"<tr><td>{}</td><td>{}</td></tr>".format(k, v)
+				f"<tr><td>{k}</td><td>{v}</td></tr>"
 				for k, v in versions.items()
 			)
-			body = """
+			body = f"""
 			<h2>Module Versions</h2>
 			<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
 				<tr><th>Module</th><th>Version</th></tr>
-				{}
+				{rows}
 			</table>
-			""".format(rows)
+			"""
 			
-			logger.info("Versions page served to {}".format(request.client_addr))
+			logger.info(f"Versions page served to {request.client_addr}")
 			return self._html_page("Versions", body)
 
 		# similar to /versions, create a table for device information one row per device
@@ -239,29 +233,29 @@ label {{ display:block; margin-top: 10px; }}
 			
 			header = None
 			rows = ""
-			for name, device in device_list.items():
+			for device in device_list.values():
 				attributes = device.attributes()
 				
 				if not header:
 					
 					header = "".join(
-						"<th>{}</th>".format(k) for k in attributes.keys())
+						f"<th>{k}</th>" for k in attributes)
 					
 				row = "".join(
-					"<td>{}</td>".format(attributes.get(k, "")) for k in attributes.keys()
+					"<td>{}</td>".format(attributes.get(k, "")) for k in attributes
 				)
 
-				rows += "<tr>{}</tr>".format(row)
+				rows += f"<tr>{row}</tr>"
 
-			body = """
+			body = f"""
 			<h2>Devices</h2>
 			<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
-				{}
-				{}
+				{header}
+				{rows}
 			</table>
-			""".format(header, rows)
+			"""
 			
-			logger.info("Devices page served to {}".format(request.client_addr))
+			logger.info(f"Devices page served to {request.client_addr}")
 			return self._html_page("Devices", body)
 
 		@self.route("/profiles")
@@ -286,16 +280,16 @@ label {{ display:block; margin-top: 10px; }}
 				</div>
 				"""
 
-			body = """
+			body = f"""
 			<h2>Profiles</h2>
-			<select id="profileSelect">{}</select>
+			<select id="profileSelect">{options}</select>
 			<div style="display:flex;gap:10px;">
 				<button onclick="editProfile()">Edit</button>
 				<button onclick="deleteProfile()">Delete</button>
 				<button onclick="loadProfile()">Load</button>
 				<button onclick="saveAs()">Save As...</button>
 			</div>
-			{}
+			{show_message}
 			<script>
 			function saveAs() {{
 				const name = prompt('Enter a new profile name:');
@@ -329,9 +323,9 @@ label {{ display:block; margin-top: 10px; }}
 				}}
 			}}
 			</script>
-			""".format(options, show_message)
+			"""
 			self.profile_result_message = None
-			logger.info("Profiles page served to {}".format(request.client_addr))
+			logger.info(f"Profiles page served to {request.client_addr}")
 			return self._html_page("Profiles", body)
 
 		@self.route('/save_profile_as', methods=['POST'])
@@ -346,11 +340,11 @@ label {{ display:block; margin-top: 10px; }}
 					return microdot.Response('Invalid name', status_code=400)
 
 				if config.save_as(new_name):
-					self.profile_result_message = "Profile saved as {}".format(new_name)
+					self.profile_result_message = f"Profile saved as {new_name}"
 				else:
 					self.profile_result_message = "Invalid name or error saving profile"
-			except Exception as e:
-				self.profile_result_message = "Error saving profile"
+			except Exception as e:  # noqa: BLE001
+				self.profile_result_message = f"Error saving profile: {e}"
 
 			return microdot.Response.redirect("/profiles")
 
@@ -362,7 +356,7 @@ label {{ display:block; margin-top: 10px; }}
 			# Already checked for trying to set default as active above
 			# go ahead and set the selected one
 						
-			logger.info("Loading profile: {}".format(profile))
+			logger.info(f"Loading profile: {profile}")
 
 			load_success = config.load(profile)
 			
@@ -384,7 +378,7 @@ label {{ display:block; margin-top: 10px; }}
 
 			fields = ""
 
-			for name, section in profile_field_display.items():
+			for section in profile_field_display.values():
 				for field in section:
 					if field in details:
 						k = field
@@ -396,25 +390,25 @@ label {{ display:block; margin-top: 10px; }}
 							true_checked = " checked" if v else ""
 							false_checked = " checked" if not v else ""
 							fields += (
-								"<label>{}:<br>"
-								"<input type='radio' name='{}' value='True'{}> True "
-								"<input type='radio' name='{}' value='False'{}> False"
-								"</label>".format(k, k, true_checked, k, false_checked)
+								f"<label>{k}:<br>"
+								f"<input type='radio' name='{k}' value='True'{true_checked}> True "
+								f"<input type='radio' name='{k}' value='False'{false_checked}> False"
+								"</label>"
 							)
 						elif isinstance(v, list):
 							value_str = ",".join(str(item) for item in v)
 							input_type = "password" if k in Profile.masked_values else "text"
 							fields += (
-								"<label>{}:"
-								"<input type='{}' name='{}' value='{}' autocapitalize='none'>"
-								"</label>".format(k, input_type, k, value_str)
+								f"<label>{k}:"
+								f"<input type='{input_type}' name='{k}' value='{value_str}' autocapitalize='none'>"
+								"</label>"
 							)
 						else:
 							input_type = "password" if k in Profile.masked_values else "text"
 							fields += (
-								"<label>{}:"
-								"<input type='{}' name='{}' value='{}' autocapitalize='none'>"
-								"</label>".format(k, input_type, k, v)
+								f"<label>{k}:"
+								f"<input type='{input_type}' name='{k}' value='{v}' autocapitalize='none'>"
+								"</label>"
 							)
 
 				# add a horizontal line after each section
@@ -427,18 +421,18 @@ label {{ display:block; margin-top: 10px; }}
 			# 	"</label>"
 			# )
 
-			body = """
-			<h2>Edit profile: {}</h2>
-			<form method="POST" action="/update/{}">
-				{}
+			body = f"""
+			<h2>Edit profile: {profile}</h2>
+			<form method="POST" action="/update/{profile}">
+				{fields}
 				<div style="margin-top:10px;">
 					<input type="submit" name="_action" value="Save">
 					<input type="submit" name="_action" value="Cancel">
 				</div>
 			</form>
-			""".format(profile, profile, fields)
-			logger.info("Edit page for profile '{}' served to {}".format(profile, request.client_addr))
-			return self._html_page("Edit {}".format(profile), body)
+			"""
+			logger.info(f"Edit page for profile '{profile}' served to {request.client_addr}")
+			return self._html_page(f"Edit {profile}", body)
 
 
 		@self.route("/update/<profile>", methods=["POST"])
@@ -449,7 +443,7 @@ label {{ display:block; margin-top: 10px; }}
 			# new_profile_name = request.form.get("_new_profile", "").strip().lower()
 
 			action = request.form.get("_action", "Cancel")
-			logger.info("action: {}".format(action) )
+			logger.info(f"action: {action}" )
 
 			if action == "Cancel":
 				return microdot.Response.redirect("/profiles")
@@ -473,11 +467,11 @@ label {{ display:block; margin-top: 10px; }}
 				#print("updating values: key: {}, orig_val: {}, new_val: {}".format(k, orig_val, v))
 				
 				if isinstance(orig_val, bool):
-					config.persistent[k] = True if v == "True" else False
+					config.persistent[k] = True if v == "True" else False # type: ignore  # noqa: SIM210
 				elif isinstance(orig_val, list):
-					config.persistent[k] = [item.strip() for item in v.split(",") if item.strip()]
+					config.persistent[k] = [item.strip() for item in v.split(",") if item.strip()] # type: ignore
 				elif isinstance(orig_val, int):
-					config.persistent[k] = int(v)
+					config.persistent[k] = int(v) # type: ignore
 				else:
 					config.persistent[k] = v
 
@@ -489,7 +483,7 @@ label {{ display:block; margin-top: 10px; }}
 			
 			if something_changed:
 				config.save()
-				logger.info("Profile updated: {}".format(profile))
+				logger.info(f"Profile updated: {profile}")
 				
 				# notify other modules that the config has changed
 				config_changed.set()
@@ -501,7 +495,7 @@ label {{ display:block; margin-top: 10px; }}
 			if not self._require_auth(request):
 				return microdot.Response.redirect("/")
 
-			delete_profile(profile)
+			os.remove(f'profile.{profile}')
 			
 			if profile == espMAC:
 				return microdot.Response.redirect("/reboot")
@@ -546,7 +540,7 @@ label {{ display:block; margin-top: 10px; }}
 		@self.route("/ncsi.txt")
 		@self.route("/fwlink")
 		async def captive_redirect(request):
-			logger.info("Captive portal redirect from {}".format(request.client_addr))
+			logger.info(f"Captive portal redirect from {request.client_addr}")
 			return microdot.Response.redirect("/")
 
 		@self.route("/upload/<filename>", methods=["GET", "POST"])
@@ -556,19 +550,19 @@ label {{ display:block; margin-top: 10px; }}
 
 			# Basic HTML helper for responses
 			def result_page(title, msg_html):
-				return self._html_page(title, "<h2>{}</h2><div>{}</div>".format(title, msg_html))
+				return self._html_page(title, f"<h2>{title}</h2><div>{msg_html}</div>")
 
 			if request.method == "GET":
 				# Minimal upload UI that sends RAW bytes (not multipart)
 				safe_name = ""
 				try:
 					safe_name = self._sanitize_filename(filename)
-				except Exception as e:
-					return result_page("Upload Error", "Invalid filename: {}".format(e))
+				except Exception as e:  # noqa: BLE001
+					return result_page("Upload Error", f"Invalid filename: {e}")
 
-				body = """
-				<h2>Upload File: {fname}</h2>
-				<p>This form sends the file as raw bytes to <code>/upload/{fname}</code>. Works for .py and .mpy.</p>
+				body = f"""
+				<h2>Upload File: {safe_name}</h2>
+				<p>This form sends the file as raw bytes to <code>/upload/{safe_name}</code>. Works for .py and .mpy.</p>
 				<input type="file" id="file" />
 				<button id="send">Upload</button>
 				<pre id="out" style="white-space:pre-wrap;background:#f5f5f5;padding:8px;"></pre>
@@ -580,7 +574,7 @@ label {{ display:block; margin-top: 10px; }}
 					if (!f) {{ out.textContent = "Choose a file first."; return; }}
 					try {{
 						const buf = await f.arrayBuffer();
-						const resp = await fetch("/upload/{fname}", {{
+						const resp = await fetch("/upload/{safe_name}", {{
 							method: "POST",
 							headers: {{"Content-Type":"application/octet-stream"}},
 							body: buf
@@ -591,15 +585,15 @@ label {{ display:block; margin-top: 10px; }}
 					}}
 				}};
 				</script>
-				""".format(fname=safe_name)
-				return self._html_page("Upload {}".format(safe_name), body)
+				"""
+				return self._html_page(f"Upload {safe_name}", body)
 
 			# POST path: accept raw bytes and write if different
 			try:
 				safe_name = self._sanitize_filename(filename)
-			except Exception as e:
-				logger.error("Upload rejected (bad filename '{}'): {}".format(filename, e))
-				return result_page("Upload Error", "Invalid filename: {}".format(e))
+			except Exception as e:  # noqa: BLE001
+				logger.error(f"Upload rejected (bad filename '{filename}'): {e}")
+				return result_page("Upload Error", f"Invalid filename: {e}")
 
 			# Read raw request body (should be bytes)
 			data = request.body
@@ -607,7 +601,7 @@ label {{ display:block; margin-top: 10px; }}
 				# Some microdot builds might expose .body as None with small posts; try .stream.read()
 				try:
 					data = request.stream.read()
-				except:
+				except:  # noqa: E722
 					data = None
 
 			if not data:
@@ -627,31 +621,35 @@ label {{ display:block; margin-top: 10px; }}
 
 			# Write atomically via temp file then rename
 			tmp_name = safe_name + ".tmp"
+			
 			try:
-				with open(tmp_name, "wb") as f:
+				with open(tmp_name, "wb") as f:  # noqa: ASYNC230
 					f.write(data)
 					f.flush()
+				
 				# Remove existing target if present to avoid rename errors on some FS
 				try:
 					os.remove(safe_name)
-				except:
-					pass
+				except:  # noqa: E722
+					logger.error(f"Upload: could not remove existing file '{safe_name}' (may not exist)")
 				os.rename(tmp_name, safe_name)
-			except Exception as e:
+			
+			except Exception as e:  # noqa: BLE001
 				# cleanup temp
 				try:
 					os.remove(tmp_name)
-				except:
-					pass
-				logger.error("Upload failed for '{}': {}".format(safe_name, e))
-				return microdot.Response("Failed to write file: {}".format(e), status_code=500)
+				except:  # noqa: E722
+					logger.error(f'Upload: could not remove temp file {tmp_name} after failure')
+
+				logger.error(f"Upload failed for '{safe_name}': {e}")
+				return microdot.Response(f"Failed to write file: {e}", status_code=500)
 
 			# Optional: free RAM after big upload
 			try:
 				del data
 				gc.collect()
-			except:
-				pass
+			except:  # noqa: E722
+				logger.error("Upload: failed to free memory after upload")
 
 			logger.info("Uploaded '{}' (sha256={})".format(safe_name, in_hex[:16] + "..."))
 			return microdot.Response(in_hex, headers={"Content-Type": "text/plain"})
@@ -675,7 +673,7 @@ label {{ display:block; margin-top: 10px; }}
 					return microdot.Response("Cleanup Files Error: Invalid input format", 
 							  status_code=400, headers={"Content-Type": "text/plain"})
 
-				logger.info("Cleaning up {} files".format(len(filenames)))
+				logger.info(f"Cleaning up {len(filenames)} files")
 
 				# Get current .py and .mpy files
 				flash_files = [f for f in os.listdir() if f.endswith(".py") or f.endswith(".mpy")]
@@ -689,9 +687,9 @@ label {{ display:block; margin-top: 10px; }}
 						try:
 							os.remove(py_name)
 							removed.append(py_name)
-							logger.info("cleanup: Removed file {}".format(py_name))
-						except Exception as e:
-							logger.error("cleanup: Failed to remove {}: {}".format(py_name, e))
+							logger.info(f"cleanup: Removed file {py_name}")
+						except Exception as e:  # noqa: BLE001
+							logger.error(f"cleanup: Failed to remove {py_name}: {e}")
 
 				if removed:
 					return microdot.Response("Removed {} .py files: {}".format(len(removed), ", ".join(removed)), 
@@ -700,9 +698,9 @@ label {{ display:block; margin-top: 10px; }}
 					return microdot.Response("No .py files to remove", 
 							 status_code=200, headers={"Content-Type": "text/plain"})
 
-			except Exception as e:
-				logger.error("Cleanup failed: {}".format(e))
-				return microdot.Response("<h3>error during file cleanup: {}: {}</h3>".format(f, e), 
+			except Exception as e:  # noqa: BLE001
+				logger.error(f"Cleanup failed: {e}")
+				return microdot.Response(f"<h3>error during file cleanup: {f}: {e}</h3>", 
 							 status_code=500, headers={"Content-Type": "text/html"} )
 
 		@self.route("/remove/<filename>")
@@ -712,16 +710,16 @@ label {{ display:block; margin-top: 10px; }}
 
 			try:
 				safe_name = self._sanitize_filename(filename)
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001
 				return microdot.Response("Invalid filename", status_code=400)
 
 			try:
 				os.remove(safe_name)
-				logger.info("Removed: {}".format(safe_name))
-				return microdot.Response("Removed: {}".format(safe_name), headers={"Content-Type": "text/plain"})
+				logger.info(f"Removed: {safe_name}")
+				return microdot.Response(f"Removed: {safe_name}", headers={"Content-Type": "text/plain"})
 			except OSError:
-				logger.error("Error removing: {}".format(safe_name))
-				return microdot.Response("Error removing: {}".format(safe_name), headers={"Content-Type": "text/plain"})
+				logger.error(f"Error removing: {safe_name}")
+				return microdot.Response(f"Error removing: {safe_name}", headers={"Content-Type": "text/plain"})
 
 		@self.route("/sha256/<filename>")
 		async def sha256_query(request, filename):
@@ -730,7 +728,7 @@ label {{ display:block; margin-top: 10px; }}
 
 			try:
 				safe_name = self._sanitize_filename(filename)
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001
 				return microdot.Response("Invalid filename", status_code=400)
 
 			digest = self._sha256_bytes_of_file(safe_name)
@@ -738,7 +736,7 @@ label {{ display:block; margin-top: 10px; }}
 				return microdot.Response("File not found", status_code=404)
 
 			hexval = self._digest_to_hex(digest)
-			logger.info("SHA256({}) = {}".format(safe_name, hexval))
+			logger.info(f"SHA256({safe_name}) = {hexval}")
 
 			# Plain text output
 			return microdot.Response(hexval, headers={"Content-Type": "text/plain"})
@@ -765,7 +763,7 @@ label {{ display:block; margin-top: 10px; }}
 
 			while client_connected:
 				try:
-					async for log_level, line in logger.console_history:
+					async for log_level, line in logger.console_history: # type: ignore
 						if len(line) > 500:
 							line  = f"({len(line)}) !> {line[0:80]} <!"
 						await sse.send( line.strip() )
@@ -775,9 +773,9 @@ label {{ display:block; margin-top: 10px; }}
 					logger.error(f"tail_console: asyncio.CancelledError for sse: {sse}")
 					client_connected = False
 
-				except Exception as e:
+				except Exception as e:  # noqa: BLE001
 					exception_buffer = StringIO()
-					sys.print_exception(e, exception_buffer)
+					sys.print_exception(e, exception_buffer) # type: ignore
 					logger._exception(exception_buffer.getvalue(), func_name='tail_console', count=error_count)
 					error_count += 1
 					
@@ -788,7 +786,7 @@ label {{ display:block; margin-top: 10px; }}
 
 			try:
 				return microdot.Response(str( eval(cmd) ), headers={"Content-Type": "text/plain"})
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001
 				return microdot.Response(str(e), headers={"Content-Type": "text/plain"})
 
 

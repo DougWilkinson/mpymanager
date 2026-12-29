@@ -1,6 +1,6 @@
 # settings.py
 
-from versions import versions
+from versions import versions  # noqa: I001
 versions[__name__] = 15
 
 # 2: added microdot and web server/ap mode
@@ -12,25 +12,24 @@ versions[__name__] = 15
 # 14: added support to start coros with criticality level for status
 # 15: added updated wraps decorator to preserve function name for coros
 
-from os import uname
 import asyncio
-from machine import soft_reset, freq
-from platform import platform
 from gc import mem_free
-from time import sleep, time
-from localtime import offset_time
-from sys import print_exception
 from io import StringIO
+from os import uname
+from platform import platform
+from sys import print_exception
+from time import sleep, time
 
-from profiles import Profile, espMAC, get_profiles
-from logger import info, error, debug, _exception
 # from localtime import offset_time, local_time
-from events import status_changed
+from localtime import offset_time
+from logger import _exception, error, info
+from machine import freq, soft_reset
+from profiles import Profile, espMAC
 
 config = Profile(espMAC)
 
 offset_time(config.timezone)
-info("system: timezone set from config: {}".format(config.timezone) )
+info(f"system: timezone set from config: {config.timezone}" )
 
 versions["hostname"] = config.hostname
 versions["mac"] = espMAC
@@ -114,11 +113,11 @@ def exception_handler(func):
 				await func( *args, **kwargs )
 			except KeyboardInterrupt:
 				break
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001
 				if time() - last_error_secs < 5:
 					exception_limit -= 1
 				exception_buffer = StringIO()
-				print_exception(e, exception_buffer)
+				print_exception(e, exception_buffer) # type: ignore
 				# error(f"exception({exception_limit}): {func.__name__}: {exception_buffer.getvalue()}" )
 				_exception(exception_buffer.getvalue(), func.__name__, exception_limit)
 				last_error_secs = time()
@@ -142,15 +141,3 @@ def reboot(boot=10):
 	soft_reset()
 	while True:
 		pass
-
-# async def maintain_timezone():
-	
-# 	last_timezone = -99
-
-# 	while True:
-# 		if config.timezone != last_timezone:
-# 			offset_time(config.timezone)
-# 			last_timezone = config.timezone
-# 		await asyncio.sleep(5)
-
-# start(maintain_timezone)

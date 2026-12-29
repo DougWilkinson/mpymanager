@@ -1,6 +1,7 @@
 # logger.py
 
 from versions import versions
+
 versions[__name__] = 17
 # 1: started to separate console and logging from settings
 # 10: refactored
@@ -13,11 +14,8 @@ versions[__name__] = 17
 # 17: limited exception_buffer to settings["buffer_size"]
 
 from localtime import offset_time
-from network import WLAN
-from sys import print_exception
-from io import StringIO
-
 from msgqueue import MsgQueue
+from network import WLAN
 
 # errors 0-1: red
 # info 2-5: white
@@ -26,8 +24,8 @@ settings = {"colors": ["\u001b[31m", "\u001b[31m", "\u001b[0m", "\u001b[0m", "\u
 			"log_level": 7, "buffer_size": 200}
 
 def strftime():
-	month, day, year, hour, minute, second, _, _ = offset_time()
-	return "{:02d}/{:02d}/{:02d}-T{:02d}:{:02d}:{:02d}".format( month, day, year, hour, minute, second )
+	month, day, year, hour, minute, second, _, _ = offset_time() # type: ignore
+	return f"{month:02d}/{day:02d}/{year:02d}-T{hour:02d}:{minute:02d}:{second:02d}"
 
 console_history = MsgQueue(settings["buffer_size"])
 exception_history = []

@@ -1,2 +1,4 @@
 *.pyc
+typings/*
+.vscode/*
 webrepl_cfg.py

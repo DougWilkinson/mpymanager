@@ -1,7 +1,8 @@
 # homeassistant.py
 
 from versions import versions
-versions[__name__] = 17
+
+versions[__name__] = 18
 # 10: refactored version with Device changes
 # 11: fixed attrs and versions to set last_restart immediately
 # 12: moved timezone update for config and localtime to utc handler
@@ -10,23 +11,17 @@ versions[__name__] = 17
 # 15: moved device.configured check to only ha config a device if dtype is right and not already set to True (light_bri and light_rgb)
 # 16: renamed to homeassistant.py and split mqttserver to separate file
 # 17: updated last_restart value when time is synced
+# 18: changed timezone update to use actual value (instead of offset by 24)
 
 import asyncio
-import time
-from machine import RTC
-
-from logger import info, error, debug, strftime
-from system import config, start
-from localtime import offset_time
-
-from events import wifi_connected, time_synced, mqtt_connected
-from events import mqtt_error, subscribe_all, device_added
-
 import json
 
 from device import Device, device_list
-from events import config_changed
+from events import config_changed, device_added
+from localtime import offset_time
+from logger import debug, error, info, strftime
 from mqttserver import MQTT
+from system import config, start
 
 haconfig_topic = config.ha_config + "/{}/{}/config"
 topic__template = config.ha_topic + "/{}/{}"
@@ -35,14 +30,14 @@ topic__template = config.ha_topic + "/{}/{}"
 mqtt = MQTT()
 
 def gen_topic(device, post=""):
-	return "{}/{}/{}{}".format(config.ha_topic, device.dtype, device.name, post)
+	return f"{config.ha_topic}/{device.dtype}/{device.name}{post}"
 
 async def publish_state(device: Device):
-	info("hass: {}: publish_state_handler running".format(device.name) )
+	info(f"hass: {device.name}: publish_state_handler running" )
 	while True:
 		await device.needs_publishing.wait()
 
-		debug("pubstate: device: {} state: {}".format(device.name, device.state) )
+		debug(f"pubstate: device: {device.name} state: {device.state}" )
 
 		# publish state using name only as topic (if "mqtt") or generated HA topic (all others)
 
@@ -53,7 +48,7 @@ async def publish_state(device: Device):
 
 		mqtt.publish(pub_topic + "/state", device.state.lower() if device.set_lower else device.state)
 
-		if hasattr(device, 'attrs'):
+		if device.attrs:
 			mqtt.publish(pub_topic + "/attrs", json.dumps(device.attrs) )
 
 		device.needs_publishing.clear()
@@ -66,7 +61,7 @@ async def device_handler():
 		device_added.clear()
 		info("hass: maintain_devices: new device added")
 
-		for device_name, device in device_list.items():
+		for device in device_list.values():
 
 			# Add to subscribe list if True
 			if device.subscribe:
@@ -91,7 +86,7 @@ async def device_handler():
 				device.configured = True
 				continue
 			
-			info("hass: device setup: {}: {}".format(device.dtype, device.name))
+			info(f"hass: device setup: {device.dtype}: {device.name}")
 
 			msg = { "name": device.name, '~': gen_topic(device), 'uniq_id': device.name, 'obj_id': device.name, 'stat_t': "~/state",
 					'json_attr_t': "~/attrs", "retain": True }
@@ -122,28 +117,28 @@ utc = Device('hass/utc', "unknown", dtype="mqtt", publish=False)
 async def utc_handler():
 	info("hass: utc_handler running")
 	while True:
-		async for _, utc_state in utc.q:
+		async for _, utc_state in utc.q: # type: ignore
 			try:
 				j = json.loads(utc_state)
-				
-				if 'UTC' in j:
-					RTC().datetime(tuple(int(i) for i in tuple(j['UTC'].split(','))))
-					time_synced.set()
-					config.timesync_secs = time.time()
+				info(f"hass: utc_handler: {j['UTC']}" )
+				# if 'UTC' in j:
+				# 	RTC().datetime(tuple(int(i) for i in tuple(j['UTC'].split(','))))
+				# 	time_synced.set()
+				# 	config.timesync_secs = time.time()
 
-				if "timezone" in j and (config.timezone - 24) != j['timezone']:
-						config.timezone = j['timezone'] + 24
+				if "timezone" in j and (config.timezone) != j['timezone']:
+						config.timezone = j['timezone']
 						offset_time(config.timezone)
 						config_changed.set()
 						config.save()
-						debug("timezone updated: {}".format(config.timezone) )
+						debug(f"timezone updated: {config.timezone}" )
 
 				if 'last_restart' not in versions:
 					versions["last_restart"] = strftime()
 					mqtt.esp.needs_publishing.set()
 
-			except:
-				error('handle_utc: Error processing utc: {}'.format(utc_state))
+			except:  # noqa: E722
+				error(f'handle_utc: Error processing utc: {utc_state}')
 
 start(utc_handler)
 start(device_handler)

@@ -1,19 +1,23 @@
 # wifi.py
 
 from versions import versions
-versions[__name__] = 12
+
+versions[__name__] = 13
 # 10: refactored
 # 11: added global versions to fix info not being added
 # 12: enabled ap_mode on suspect wifi config, added exception handling to wifi_connect,
 #     don't wait for config change, keep checking for wifi connection, reconnect fully every minute
+# 13: added ntp_handler and cleaned up formatting
 
-from network import WLAN, STA_IF, AP_IF, STAT_NO_AP_FOUND, STAT_WRONG_PASSWORD, STAT_GOT_IP, STAT_CONNECTING
-from time import sleep, sleep_ms, ticks_ms
-from system import config, start, reboot
-from logger import info, error, debug
-from blinkled import on_led, off_led, wifi_status
-from events import wifi_connected, config_changed, low_power
-import socket
+import socket  # noqa: I001
+import ntptime
+
+from blinkled import wifi_status
+from events import config_changed, low_power, wifi_connected, time_lost, time_synced
+from logger import debug, error, info
+from network import AP_IF, STA_IF, STAT_CONNECTING, STAT_GOT_IP, STAT_NO_AP_FOUND, STAT_WRONG_PASSWORD, WLAN
+from system import config, exception_handler, reboot, start
+from time import sleep
 
 wifi_codes = {
 		1000: "STAT_IDLE",
@@ -35,8 +39,8 @@ import asyncio
 ap_wlan = WLAN(AP_IF)
 ap_wlan.active(False)
 
-info("wifi: hostname: {}".format(config.hostname) )
-info("wifi: ssid: {}".format(config.wifi_ssid) )
+info(f"wifi: hostname: {config.hostname}" )
+info(f"wifi: ssid: {config.wifi_ssid}" )
 
 wlan = WLAN(STA_IF)
 wlan.active(False)
@@ -64,7 +68,7 @@ def wifi_connect():
 				wlan.connect(config.wifi_ssid, config.wifi_secret)
 			else:
 				wlan.connect()
-		except:
+		except:  # noqa: E722
 			reboot(10)
 
 wifi_connect()
@@ -78,10 +82,7 @@ def suspect_wifi_config() -> bool:
 		return True
 
 	# No AP and not connected to the same ssid since power on
-	if wlan.status() == STAT_NO_AP_FOUND and config.last_wifi_ssid != config.wifi_ssid:
-		return True
-
-	return False
+	return bool(wlan.status() == STAT_NO_AP_FOUND and config.last_wifi_ssid != config.wifi_ssid)
 
 async def wifi():
 	global versions
@@ -98,7 +99,7 @@ async def wifi():
 
 	while retries < 10 and wlan.status() == STAT_CONNECTING:
 		retries += 1
-		debug("wifi: waiting for {} ({}) ...".format(config.wifi_ssid, retries))
+		debug(f"wifi: waiting for {config.wifi_ssid} ({retries}) ...")
 		await asyncio.sleep(3)
 
 	retries = 0
@@ -116,7 +117,7 @@ async def wifi():
 				if not wifi_connected.is_set(): 
 					retries = 0
 					wifi_connected.set()
-					info("wifi: connected to {} !".format(config.wifi_ssid) )
+					info(f"wifi: connected to {config.wifi_ssid} !" )
 
 					versions["ipv4"] = list(wlan.ifconfig())[0]
 					versions["signal"] = wlan.status('rssi')
@@ -152,7 +153,7 @@ async def wifi():
 				error("wifi: not connecting - hard reset")
 				reboot(0)
 			else:
-				info("wifi: connecting to {} ({}) ...".format(config.wifi_ssid, retries))
+				info(f"wifi: connecting to {config.wifi_ssid} ({retries}) ...")
 				retries += 1
 
 			# reconnect fully every minute
@@ -203,7 +204,7 @@ async def ap_wifi_handler():
 					error("wifi: failed to start AP mode, restarting")
 					reboot(10)
 				ap_ip = ap_wlan.ifconfig()[0]
-				info("ap_wifi_handler: Active - using IP address: {}".format(ap_ip) )
+				info(f"ap_wifi_handler: Active - using IP address: {ap_ip}" )
 				info("ap_wifi_handler: waiting for client wifi to connect")
 
 				await captive_portal(ap_ip)
@@ -227,11 +228,11 @@ async def captive_portal(ip):
 	try:
 		s.setblocking(False)  # non-blocking mode
 		s.bind(("0.0.0.0", 53))
-	except Exception as e:
-		error("captive_portal: fatal: bind error: {}".format(e) )
+	except Exception as e:  # noqa: BLE001
+		error(f"captive_portal: fatal: bind error: {e}" )
 		return
 
-	debug("DNS server listening on port 53, redirecting queries to {}".format(ip) )
+	debug(f"DNS server listening on port 53, redirecting queries to {ip}" )
 
 	while not wifi_connected.is_set():
 		try:
@@ -240,8 +241,8 @@ async def captive_portal(ip):
 			# no data available
 			await asyncio.sleep(0.05)
 			continue
-		except Exception as e:
-			error("captive_portal: recvfrom error: {}".format(e) )
+		except Exception as e:  # noqa: BLE001
+			error(f"captive_portal: recvfrom error: {e}" )
 			await asyncio.sleep(0.1)
 			continue
 
@@ -265,14 +266,64 @@ async def captive_portal(ip):
 			resp = header + question + answer
 			try:
 				s.sendto(resp, addr)
-			except Exception as e:
+			except Exception as e:  # noqa: BLE001
 				# ignore send errors (client might have disconnected)
-				error("captive_portal: sendto error: {}".format(e) )
-		except Exception as e:
-			print("captive_portal: packet build error: {}".format(e) )
+				error(f"captive_portal: sendto error: {e}" )
+		except Exception as e:  # noqa: BLE001
+			print(f"captive_portal: packet build error: {e}" )
 			await asyncio.sleep(0.1)
 			continue
 	
 	debug("captive_portal: client wifi connected, dns server stopping")
 	s.close()
 
+@exception_handler
+async def ntp_handler():
+	info("ntp_handler: running" )
+	
+	ntp_update_attempts = 0
+
+	while True:
+		
+		await wifi_connected.wait()
+
+		if not config.ntp_servers:
+			error("ntp_handler: no NTP servers configured, waiting for config change" )
+			await config_changed.wait()
+			continue
+
+		# If no interval set, use default of 5 minutes
+		interval = int(config.ntp_interval) if config.ntp_interval else 300
+		
+		success = False
+
+		for host in range(len(config.ntp_servers)):
+			
+			# use hosts in order
+			if config.ntp_servers[host] != ntptime.host:
+				ntptime.host = config.ntp_servers[host]
+				
+			try:
+				ntptime.settime()
+				success = True
+				break
+			except OSError as e:
+				error(f"ntp_handler: OS error: {e} trying: {ntptime.host}" )
+				await asyncio.sleep(1)
+		
+		if success:
+			ntp_update_attempts = 0
+			time_synced.set()
+			time_lost.clear()
+		else:
+			ntp_update_attempts += 1
+			error(f"ntp_handler: failed to reach any NTP servers (attempts: {ntp_update_attempts})" )
+		
+		if ntp_update_attempts > 3:
+			time_lost.set()
+			time_synced.clear()
+			error(f"ntp_handler: time_sync lost after {ntp_update_attempts * interval} seconds" )
+			
+		await asyncio.sleep(interval)
+
+start(ntp_handler)

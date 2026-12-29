@@ -1,6 +1,6 @@
 import asyncio
-
 import json
+
 
 # copied from microdot.helpers.py
 def wraps(wrapped):
@@ -66,7 +66,7 @@ def sse_response(request, event_function, *args, **kwargs):
             await event_function(request, sse, *args, **kwargs)
         except asyncio.CancelledError:  # pragma: no cover
             pass
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             # the SSE task raised an exception so we need to pass it to the
             # main route so that it is re-raised there
             sse.queue.append(exc)
